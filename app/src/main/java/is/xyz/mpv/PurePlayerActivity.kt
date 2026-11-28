@@ -177,6 +177,7 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
     private var isSeeking = false
     private var isPaused = false
     private var stickyVideoMode = "pip"
+    private var stickyAudioEnabled = true
     private var totalDurationSec = 0.0
     private var currentPosSec = 0.0
 
@@ -308,6 +309,7 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
         setupEdgeToEdge()
 
         stickyVideoMode = prefs.getString("sticky_video", "pip") ?: "pip"
+        stickyAudioEnabled = prefs.getBoolean("sticky_audio", true)
 
         settingsBridge = PurePlayerSettingsBridge(
             prefs,
@@ -315,6 +317,8 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
             object : PurePlayerSettingsBridge.UiSettingCallbacks {
                 override fun onStickyModeChanged(videoMode: String, audioSticky: Boolean) {
                     stickyVideoMode = videoMode
+                    stickyAudioEnabled = audioSticky
+                    applyStickyBackgroundPlay()
                 }
 
                 override fun onQuickZoomChanged(enabled: Boolean) {
@@ -442,6 +446,8 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
     }
 
     override fun onDestroy() {
+        // 先停 mpv：之后任何一步抛异常都挡不住它（小窗点 X 后声音还在响，就是这一步没跑到）
+        mpvView.destroy()
         if (isFinishing && backgroundPlayEnabled) {
             stopService(Intent(this, BackgroundPlaybackService::class.java))
         }
@@ -450,9 +456,12 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
         controlsHideHandler.removeCallbacksAndMessages(null)
         screenshotPollRunnable?.let { screenshotHandler.removeCallbacks(it) }
         screenshotPollRunnable = null
-        unregisterReceiver(pipActionReceiver)
+        try {
+            unregisterReceiver(pipActionReceiver)
+        } catch (_: IllegalArgumentException) {
+            // 接收器未注册时反注册会抛异常，不能让它挡住后面的清理
+        }
         MPVLib.removeObserver(this)
-        mpvView.destroy()
         activePfd?.close()
         activePfd = null
         super.onDestroy()
@@ -530,6 +539,9 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
             playerOverlay.visibility = View.GONE
             btnUnlockFloating.visibility = View.GONE
             gestureHud.visibility = View.GONE
+        } else if (isFinishing) {
+            // 小窗点 X：页面正在结束，先把声音停下来，不等 onDestroy
+            MPVLib.setPropertyBoolean("pause", true)
         } else if (!isLocked) {
             showControls()
         }
@@ -1273,6 +1285,32 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
         } else {
             Toast.makeText(this, "截图保存失败", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    // ---- 设置里的“后台与画中画”接线 ----
+    // sticky_video / sticky_audio 真正管到后台播放（之前是摆设：audioSticky 直接忽略，
+    // sticky_video="background" 也没有任何代码处理）：
+    // sticky_audio 关时强制关后台播放；否则由 sticky_video 决定（background=开，pip/stop=关）。
+    // 与顶部菜单 toggleBackgroundPlay() 共用 backgroundPlayEnabled + "background_play"；
+    // 桥接不监听 "background_play"，toggle 只是个函数，所以不会循环触发。
+    private fun applyStickyBackgroundPlay() {
+        val wantBackground = stickyAudioEnabled && stickyVideoMode == "background"
+        if (wantBackground && !backgroundPlayEnabled) {
+            BackgroundPlaybackService.createNotificationChannel(this)
+            val intent = Intent(this, BackgroundPlaybackService::class.java)
+            try {
+                ContextCompat.startForegroundService(this, intent)
+                backgroundPlayEnabled = true
+                prefs.edit().putBoolean(PREF_BACKGROUND_PLAY, true).apply()
+            } catch (_: Exception) {
+                // 启动失败就保持关闭，不改标志
+            }
+        } else if (!wantBackground && backgroundPlayEnabled) {
+            stopService(Intent(this, BackgroundPlaybackService::class.java))
+            backgroundPlayEnabled = false
+            prefs.edit().putBoolean(PREF_BACKGROUND_PLAY, false).apply()
+        }
+        refreshMenu()
     }
 
     // ---- 后台播放 ----
