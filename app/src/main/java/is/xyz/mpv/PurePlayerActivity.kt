@@ -112,6 +112,7 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
     private lateinit var btnNext: ImageButton
     private lateinit var btnSpeed: TextView
     private lateinit var btnAspectRatio: ImageButton
+    private lateinit var btnPip: ImageButton
     private lateinit var btnLock: ImageButton
     private lateinit var btnUnlockFloating: ImageButton
     private lateinit var seekBar: SeekBar
@@ -774,6 +775,7 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
         btnNext = findViewById(R.id.btn_next)
         btnSpeed = findViewById(R.id.btn_speed)
         btnAspectRatio = findViewById(R.id.btn_aspect_ratio)
+        btnPip = findViewById(R.id.btn_pip)
         btnLock = findViewById(R.id.btn_lock)
         btnUnlockFloating = findViewById(R.id.btn_unlock_floating)
         seekBar = findViewById(R.id.seekbar_progress)
@@ -899,6 +901,13 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
 
         btnAspectRatio.setOnClickListener {
             cycleAspectRatio()
+        }
+
+        // 右下角小窗按钮：手动进入画中画（和按 Home 键自动进小窗同一路）
+        btnPip.setOnClickListener {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                enterPipMode()
+            }
         }
 
         btnMoreMenu.setOnClickListener {
