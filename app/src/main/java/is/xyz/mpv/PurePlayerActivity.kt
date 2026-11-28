@@ -348,7 +348,7 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
 
         val mediaUri: Uri? = intent?.data
         if (mediaUri != null) {
-            val title = mediaUri.lastPathSegment ?: "本地视频"
+            val title = titleOfMediaUri(mediaUri)
             playVideo(mediaUri.toString(), title)
         } else {
             // 多选播放：调用方给一列 content:// 地址 + 起始下标
@@ -381,7 +381,7 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
         val mediaUri: Uri? = intent.data
         if (mediaUri != null) {
             isCustomPlaylist = false
-            val title = mediaUri.lastPathSegment ?: "本地视频"
+            val title = titleOfMediaUri(mediaUri)
             playVideo(mediaUri.toString(), title)
         } else {
             // 多选播放：调用方给一列 content:// 地址 + 起始下标
@@ -627,6 +627,17 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
 
     /** content:// Uri 在 MediaStore 里对应的文件路径（用于找同文件夹视频），拿不到返回 null */
     private fun filePathOfContentUri(uri: Uri): String? = videoInfoOfContentUri(uri).first
+
+    /** intent.data 的标题：content:// 地址查 MediaStore DISPLAY_NAME（真文件名，
+     * 如 content://media/.../1008965 的 DISPLAY_NAME 是文件名而非数字行号），
+     * 查不到再退回最后一段；非 content 地址直接用最后一段。不去扩展名，
+     * 与 setupCustomPlaylist 那条路（直接用 DISPLAY_NAME）保持一致。 */
+    private fun titleOfMediaUri(uri: Uri): String {
+        if (uri.scheme == "content") {
+            videoInfoOfContentUri(uri).second?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return uri.lastPathSegment ?: "本地视频"
+    }
 
     /** 记录上次播放：最新一条 + 最近 20 条历史（去重，最新的在前） */
     private fun saveLastPlayed(path: String) {
