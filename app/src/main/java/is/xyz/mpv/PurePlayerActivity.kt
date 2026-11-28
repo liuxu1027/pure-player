@@ -77,7 +77,11 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
 
     companion object {
         private const val ACTION_PIP_TOGGLE_PAUSE = "com.example.player.ACTION_PIP_TOGGLE_PAUSE"
+        private const val ACTION_PIP_PREV = "com.example.player.ACTION_PIP_PREV"
+        private const val ACTION_PIP_NEXT = "com.example.player.ACTION_PIP_NEXT"
         private const val REQ_PIP_PLAY_PAUSE = 1001
+        private const val REQ_PIP_PREV = 1002
+        private const val REQ_PIP_NEXT = 1003
 
         private const val PREF_GESTURE_SWAP = "gesture_swap"
         private const val PREF_SHUFFLE = "shuffle"
@@ -254,9 +258,26 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
 
     private val pipActionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == ACTION_PIP_TOGGLE_PAUSE) {
-                MPVLib.command(arrayOf("cycle", "pause"))
+            when (intent?.action) {
+                ACTION_PIP_TOGGLE_PAUSE -> {
+                    MPVLib.command(arrayOf("cycle", "pause"))
+                }
+                ACTION_PIP_PREV -> {
+                    playPrev()
+                    refreshPipParams()
+                }
+                ACTION_PIP_NEXT -> {
+                    playNext()
+                    refreshPipParams()
+                }
             }
+        }
+    }
+
+    /** 切歌后刷新 PiP 参数（播放/暂停图标状态要跟着变），仅在小窗中时才刷 */
+    private fun refreshPipParams() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode) {
+            setPictureInPictureParams(buildPipParams())
         }
     }
 
@@ -309,7 +330,10 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
         ContextCompat.registerReceiver(
             this,
             pipActionReceiver,
-            IntentFilter(ACTION_PIP_TOGGLE_PAUSE),
+            IntentFilter(ACTION_PIP_TOGGLE_PAUSE).apply {
+                addAction(ACTION_PIP_PREV)
+                addAction(ACTION_PIP_NEXT)
+            },
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
 
@@ -434,6 +458,18 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
     @RequiresApi(Build.VERSION_CODES.O)
     private fun buildPipParams(): PictureInPictureParams {
         val aspect = computePipAspectRatio()
+        // PiP 自定义按钮上限 3 个：上一个、播放/暂停、下一个，正好 3 个
+        val prevAction = RemoteAction(
+            Icon.createWithResource(this, R.drawable.ic_skip_previous),
+            "上一个",
+            "播放上一个视频",
+            PendingIntent.getBroadcast(
+                this,
+                REQ_PIP_PREV,
+                Intent(ACTION_PIP_PREV).setPackage(packageName),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        )
         val actionIcon = Icon.createWithResource(
             this,
             if (isPaused) R.drawable.ic_play else R.drawable.ic_pause
@@ -450,9 +486,20 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
             if (isPaused) "恢复播放" else "暂停播放",
             pendingIntent
         )
+        val nextAction = RemoteAction(
+            Icon.createWithResource(this, R.drawable.ic_skip_next),
+            "下一个",
+            "播放下一个视频",
+            PendingIntent.getBroadcast(
+                this,
+                REQ_PIP_NEXT,
+                Intent(ACTION_PIP_NEXT).setPackage(packageName),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        )
         return PictureInPictureParams.Builder()
             .setAspectRatio(aspect)
-            .setActions(listOf(playPauseAction))
+            .setActions(listOf(prevAction, playPauseAction, nextAction))
             .build()
     }
 
