@@ -13,9 +13,20 @@ abstract class BaseMPVView(context: Context, attrs: AttributeSet) : SurfaceView(
      * Initialize libmpv.
      *
      * Call this once before the view is shown.
+     *
+     * 双 create 保护（22:19:10 闪退）：新页面 onCreate 先于旧页面 onDestroy 跑，
+     * 旧 mpv 句柄还在时直接 MPVLib.create() 会 die（"mpv is already initialized"，
+     * JNI 层 g_mpv 非空就 die）。所以先销毁旧句柄再创建；归属权记在 activeView
+     * 上，旧页面稍后 onDestroy 时见归属权已转移就不再销毁，否则会杀掉新页面的 mpv。
      */
     fun initialize(configDir: String, cacheDir: String) {
+        if (initialized) destroy()
+        if (activeView != null && activeView !== this) {
+            // 旧页面还没 onDestroy：先把它的句柄拆掉，再创建新的
+            MPVLib.destroy()
+        }
         MPVLib.create(context.applicationContext)
+        activeView = this
 
         /* set normal options (user-supplied config can override) */
         MPVLib.setOptionString("config", "yes")
@@ -35,18 +46,26 @@ abstract class BaseMPVView(context: Context, attrs: AttributeSet) : SurfaceView(
 
         holder.addCallback(this)
         observeProperties()
+        initialized = true
     }
 
     /**
      * Deinitialize libmpv.
      *
      * Call this once before the view is destroyed.
+     * 归属权已转给新页面时不销毁：新页面 initialize() 里已经先 destroy 再 create，
+     * 这里再 destroy 会杀掉新页面的 mpv。
      */
     fun destroy() {
+        if (!initialized) return
+        initialized = false
         // Disable surface callbacks to avoid using uninitialized mpv state
         holder.removeCallback(this)
 
-        MPVLib.destroy()
+        if (activeView === this) {
+            activeView = null
+            MPVLib.destroy()
+        }
     }
 
     protected abstract fun initOptions()
@@ -55,6 +74,9 @@ abstract class BaseMPVView(context: Context, attrs: AttributeSet) : SurfaceView(
     protected abstract fun observeProperties()
 
     private var filePath: String? = null
+
+    // 本 view 是否已 initialize（调过 destroy 后复位）；同一 view 重复 initialize 时先 destroy
+    private var initialized = false
 
     /**
      * Play a file. If the surface is already attached (a file is playing or
@@ -86,10 +108,13 @@ abstract class BaseMPVView(context: Context, attrs: AttributeSet) : SurfaceView(
     // Surface callbacks
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        // 句柄已转给新页面时，旧页面的 surface 回调不再碰 mpv，否则会改掉新页面的画面尺寸
+        if (activeView !== this) return
         MPVLib.setPropertyString("android-surface-size", "${width}x$height")
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
+        if (activeView !== this) return
         Log.w(TAG, "attaching surface")
         MPVLib.attachSurface(holder.surface)
         // This forces mpv to render subs/osd/whatever into our surface even if it would ordinarily not
@@ -105,6 +130,8 @@ abstract class BaseMPVView(context: Context, attrs: AttributeSet) : SurfaceView(
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
+        // 句柄已转给新页面时，旧页面的 surface 销毁不能 detach，否则会拆掉新页面的画面
+        if (activeView !== this) return
         Log.w(TAG, "detaching surface")
         MPVLib.setPropertyString("vo", "null")
         MPVLib.setPropertyString("force-window", "no")
@@ -117,5 +144,11 @@ abstract class BaseMPVView(context: Context, attrs: AttributeSet) : SurfaceView(
 
     companion object {
         private const val TAG = "mpv"
+
+        // 当前持有 mpv 句柄的 view（libmpv 进程内只有一个全局句柄）；
+        // 新页面 initialize 时接管，旧页面 destroy 时见不是自己就不销毁。
+        // 只在主线程（onCreate/onDestroy/surface 回调）读写。
+        @Volatile
+        private var activeView: BaseMPVView? = null
     }
 }

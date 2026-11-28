@@ -333,6 +333,40 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
         }
     }
 
+    /**
+     * singleTask 复用：列表里点另一个视频时不再新建页面（也不会再走 onCreate），
+     * 按 onCreate 同样的三种来源解析 intent 并加载新视频：
+     * 1) intent.data（文件管理器 / content:// 单个视频）
+     * 2) video_uris + video_index（多选播放：重建自定义列表并定位到起始下标）
+     * 3) video_path（首页点播的本地文件路径，同文件夹列表由 playVideo 重建）
+     * 单文件来源要把 isCustomPlaylist 清掉，否则 buildFolderPlaylist 会沿用上一次
+     * 多选的列表，导致上下首错乱。
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val mediaUri: Uri? = intent.data
+        if (mediaUri != null) {
+            isCustomPlaylist = false
+            val title = mediaUri.lastPathSegment ?: "本地视频"
+            playVideo(mediaUri.toString(), title)
+        } else {
+            // 多选播放：调用方给一列 content:// 地址 + 起始下标
+            val uris = intent.getStringArrayListExtra("video_uris")
+            if (!uris.isNullOrEmpty()) {
+                val startIndex = intent.getIntExtra("video_index", 0)
+                    .coerceIn(0, uris.size - 1)
+                setupCustomPlaylist(uris, startIndex)
+            } else {
+                val fallbackPath = intent.getStringExtra("video_path")
+                if (!fallbackPath.isNullOrBlank()) {
+                    isCustomPlaylist = false
+                    playVideo(fallbackPath, fallbackPath.substringAfterLast('/'))
+                }
+            }
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         settingsBridge.startSync()
