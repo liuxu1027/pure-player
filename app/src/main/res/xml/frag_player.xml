@@ -99,6 +99,12 @@
             app:summary="仅对当前会话首次打开的视频恢复进度"
             app:title="仅首次续播" />
 
+        <CheckBoxPreference
+            app:defaultValue="true"
+            app:key="auto_play_next"
+            app:summary="播完当前视频后自动播放同文件夹 / 多选列表里的下一个（到最后一个就停）"
+            app:title="自动播放下一个" />
+
         <SeekBarPreference
             android:max="400"
             app:defaultValue="100"

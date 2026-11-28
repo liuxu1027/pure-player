@@ -86,6 +86,8 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
         private const val PREF_GESTURE_SWAP = "gesture_swap"
         private const val PREF_SHUFFLE = "shuffle"
         private const val PREF_BACKGROUND_PLAY = "background_play"
+        // 播放器设置里的“自动播放下一个”开关（frag_player.xml，默认开）
+        private const val PREF_AUTO_PLAY_NEXT = "auto_play_next"
         // 首页“上次播放标记 / 悬浮继续播放 / 播放历史”用的记录
         const val PREF_LAST_PLAYED_PATH = "last_played_path"
         const val PREF_HISTORY_PATHS = "play_history_paths"
@@ -221,6 +223,12 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
     // ---- 列表循环：手动切歌也会让旧文件走一次 END_FILE，用该标志忽略这一次 ----
     @Volatile
     private var ignoreNextEndFile = false
+
+    // 本次 EOF 已自动切过歌：END_FILE 与 eof-reached 两路都会报同一次播完，
+    // 没这个标记会连跳两首；新文件 START_FILE 时复位
+    private var eofAdvanceDone = false
+
+    private fun isAutoPlayNextEnabled() = prefs.getBoolean(PREF_AUTO_PLAY_NEXT, true)
 
     // ---- A-B 重复：0=未设置，1=A 点已设，2=A-B 循环中 ----
     private var abState = 0
@@ -720,7 +728,26 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
         playlistIndex = list.indexOfFirst { it.path == currentPath }.coerceAtLeast(0)
     }
 
-    private fun playAt(index: Int) {
+    /**
+     * 播完自动进下一个，END_FILE 与 eof-reached 两路共用（必须在主线程调）：
+     * 单只循环（loopMode 2）由 mpv loop-file 处理；开关关了不切；
+     * 循环关且已是最后一个就停，不绕回开头。
+     * eofAdvanceDone 防两路对同一次 EOF 各切一次（会连跳两首）。
+     */
+    private fun autoAdvanceAfterEof() {
+        if (loopMode == 2) return
+        if (!isAutoPlayNextEnabled()) return
+        if (folderPlaylist.size < 2) return
+        if (eofAdvanceDone) return
+        if (shuffleEnabled || loopMode == 1) {
+            eofAdvanceDone = true
+            playNext()
+        } else if (playlistIndex + 1 < folderPlaylist.size) {
+            eofAdvanceDone = true
+            playAt(playlistIndex + 1)
+        }
+        // 循环关且已是最后一个：停在原地，不标记
+    }
         if (index !in folderPlaylist.indices) return
         playlistIndex = index
         val video = folderPlaylist[index]
@@ -868,6 +895,8 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
         MPVLib.observeProperty("pause", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
         MPVLib.observeProperty("paused-for-cache", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
         MPVLib.observeProperty("hwdec-current", MPVLib.MpvFormat.MPV_FORMAT_STRING)
+        // 播完自动切歌的第二路信号：见 autoAdvanceAfterEof() 的注释
+        MPVLib.observeProperty("eof-reached", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
     }
 
     private fun setupControls() {
@@ -2125,6 +2154,16 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
                 "paused-for-cache" -> {
                     loadingIndicator.visibility = if (value) View.VISIBLE else View.GONE
                 }
+
+                "eof-reached" -> {
+                    // 第二路播完信号（见 event() END_FILE 的注释）：文件播到末尾、
+                    // 停在最后一帧时置 true。手动切歌在途时不触发（那次 EOF 由
+                    // ignoreNextEndFile 负责），只消费一次，剩下的交给
+                    // autoAdvanceAfterEof() 里的 eofAdvanceDone 去重。
+                    if (value && !ignoreNextEndFile) {
+                        autoAdvanceAfterEof()
+                    }
+                }
             }
         }
     }
@@ -2141,8 +2180,9 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
         when (eventId) {
             MPVLib.MpvEvent.MPV_EVENT_START_FILE -> {
                 // 新文件开始加载：清掉手动切歌时立的标志，之后自然播完的
-                // END_FILE 才能正常触发列表循环
+                // END_FILE 才能正常触发列表循环；同时复位本次 EOF 的切歌标记
                 ignoreNextEndFile = false
+                eofAdvanceDone = false
             }
             MPVLib.MpvEvent.MPV_EVENT_END_FILE -> {
                 // 手动切歌（playVideo 发起 loadfile）也会让旧文件走一次
@@ -2151,18 +2191,16 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
                     ignoreNextEndFile = false
                     return
                 }
-                // 单只循环（loopMode 2）由 mpv loop-file 处理；其余模式播完自动进下一个：
-                // 随机或列表循环（1）继续往下播（列表循环到末尾回到开头）；
-                // 循环关（0）播到最后一个就停，不再往回绕
-                if (loopMode == 2) return
-                runOnUiThread {
-                    if (folderPlaylist.size < 2) return@runOnUiThread
-                    if (shuffleEnabled || loopMode == 1) {
-                        playNext()
-                    } else if (playlistIndex + 1 < folderPlaylist.size) {
-                        playAt(playlistIndex + 1)
-                    }
-                }
+                // 播完不自动播的真正原因（日志 logcat_2026-11-28_22-25-42）：
+                // 22:19:00.87 视频真实播到末尾（audio=eof, video=eof，停在最后一帧），
+                // 其后 2 秒 native 事件循环没有任何 end-file 输出、也没有自动切歌，
+                // 直到用户按返回——END_FILE 事件根本没到，handler 再对也没机会跑。
+                // 所以只靠 END_FILE 不够：再加 eof-reached 属性这一路（文件一到末尾
+                // 就置 true，不等文件卸载），两路共用 autoAdvanceAfterEof() 并去重。
+                // 另外 BaseMPVView 的 idle 由 once 改成 yes：once 会让 mpv 在播完后
+                // 直接退出，END_FILE handler 里异步 post 的 loadfile 可能落在已退出的
+                // core 上；改成 yes 后播完保持 idle，随时可以 loadfile。
+                runOnUiThread { autoAdvanceAfterEof() }
             }
         }
     }

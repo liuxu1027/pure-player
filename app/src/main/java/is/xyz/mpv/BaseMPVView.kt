@@ -41,8 +41,11 @@ abstract class BaseMPVView(context: Context, attrs: AttributeSet) : SurfaceView(
         postInitOptions()
         // could mess up VO init before surfaceCreated() is called
         MPVLib.setOptionString("force-window", "no")
-        // need to idle at least once for playFile() logic to work
-        MPVLib.setOptionString("idle", "once")
+        // 播完后保持 idle（不要用 once）：once 会让 mpv 在播完后直接退出，
+        // END_FILE 回调里异步 post 的 loadfile 可能落在已退出的 core 上，
+        // 自动切歌就丢了；yes 让播完后停在 idle，随时可以 load 下一个。
+        // 代价：后台播放服务不再靠 SHUTDOWN 自停，仍由播放器 onDestroy 在退出时停。
+        MPVLib.setOptionString("idle", "yes")
 
         holder.addCallback(this)
         observeProperties()
