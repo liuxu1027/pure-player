@@ -759,6 +759,8 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
         }
         // 循环关且已是最后一个：停在原地，不标记
     }
+
+    private fun playAt(index: Int) {
         if (index !in folderPlaylist.indices) return
         playlistIndex = index
         val video = folderPlaylist[index]
