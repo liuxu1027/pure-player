@@ -379,11 +379,23 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
      * 单文件来源要把 isCustomPlaylist 清掉，否则 buildFolderPlaylist 会沿用上一次
      * 多选的列表，导致上下首错乱。
      */
+    /** 要来的视频是不是正在播的那个（是就不用重新加载，直接回到前台接着播） */
+    private fun isSameVideoPlaying(incomingPath: String?): Boolean {
+        if (incomingPath.isNullOrBlank()) return false
+        val current = currentVideoPath ?: return false
+        if (incomingPath != current) return false
+        // mpv 空闲（播完/没文件）时不要跳过，正常加载才能重播
+        if (MPVLib.getPropertyString("idle-active") == "yes") return false
+        return true
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         val mediaUri: Uri? = intent.data
         if (mediaUri != null) {
+            // 同片且在播：不重新加载，直接回到前台接着播（首页“继续播放”悬浮按钮就是这个场景）
+            if (isSameVideoPlaying(filePathOfContentUri(mediaUri))) return
             isCustomPlaylist = false
             val title = titleOfMediaUri(mediaUri)
             playVideo(mediaUri.toString(), title)
@@ -393,10 +405,17 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
             if (!uris.isNullOrEmpty()) {
                 val startIndex = intent.getIntExtra("video_index", 0)
                     .coerceIn(0, uris.size - 1)
+                // 同片且在播：不重建列表、不重新加载
+                if (isCustomPlaylist && playlistIndex in folderPlaylist.indices &&
+                    folderPlaylist[playlistIndex].contentUri == uris[startIndex] &&
+                    MPVLib.getPropertyString("idle-active") != "yes"
+                ) return
                 setupCustomPlaylist(uris, startIndex)
             } else {
                 val fallbackPath = intent.getStringExtra("video_path")
                 if (!fallbackPath.isNullOrBlank()) {
+                    // 同片且在播：不重新加载
+                    if (isSameVideoPlaying(fallbackPath)) return
                     isCustomPlaylist = false
                     playVideo(fallbackPath, fallbackPath.substringAfterLast('/'))
                 }
@@ -411,6 +430,14 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
 
     override fun onStop() {
         settingsBridge.stopSync()
+        // 小窗点 X 后声音还在响：点 X 时页面只是先停下来（onStop），onDestroy 不一定跑，
+        // onPause/onPictureInPictureModeChanged 里 isInPictureInPictureMode/isFinishing 的时机也不可靠。
+        // onStop 一定会跑，到这时小窗肯定已经退出了，所以在这里兜底：不在小窗里且后台播放关着，就停掉 mpv。
+        // 在小窗里（按 Home 进小窗）不处理；后台播放开着不处理（音频由服务保活）。
+        val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
+        if (!inPip && !backgroundPlayEnabled) {
+            MPVLib.setPropertyBoolean("pause", true)
+        }
         super.onStop()
     }
 
