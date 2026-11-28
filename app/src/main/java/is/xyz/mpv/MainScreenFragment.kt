@@ -120,6 +120,9 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
     private var query = ""
     private var isGrid = false
 
+    // 下拉刷新进行中：loadMedia() 是同步查媒体库，期间忽略新的下拉手势
+    private var isListRefreshing = false
+
     private val adapter = HomeAdapter(
         onFolderClick = { folder -> openFolder(folder.name) },
         onFolderLongClick = { folder -> showFolderMenu(folder) },
@@ -271,6 +274,23 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
         isGrid = prefs.getString(KEY_DEFAULT_VIEW, "list") == "grid"
         applyLayoutMode()
         binding.mediaList.adapter = adapter
+
+        // 下拉刷新：重新扫描媒体库（和 onResume 时的 loadMedia 同一路）；
+        // loadMedia() 同步执行，刷完立即停掉转圈；刷新期间忽略新的下拉
+        binding.swipeRefresh.setColorSchemeColors(Color.parseColor(ACCENT_BLUE))
+        binding.swipeRefresh.setOnRefreshListener {
+            if (isListRefreshing) {
+                binding.swipeRefresh.isRefreshing = false
+                return@setOnRefreshListener
+            }
+            isListRefreshing = true
+            try {
+                if (hasMediaPermission()) loadMedia() else ensurePermissionAndLoad()
+            } finally {
+                isListRefreshing = false
+                binding.swipeRefresh.isRefreshing = false
+            }
+        }
 
         // back: selection mode -> exit it; folder detail -> folder list, otherwise let the activity handle it
         requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner,
