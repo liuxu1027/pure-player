@@ -554,6 +554,10 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
     }
 
     private fun computePipAspectRatio(): Rational {
+        // 页面正在关闭时 mpv 句柄可能已销毁，此时读 video-params/aspect 会让
+        // native 层 die() 直接闪退（logcat 2026-11-29 09:40:37、09:41:07 两次
+        // 都是这条链）；正在关闭就没必要算真实宽高比，直接给默认 16:9。
+        if (isFinishing) return Rational(16, 9)
         val rawAspect = MPVLib.getPropertyDouble("video-params/aspect") ?: (16.0 / 9.0)
         // Android PIP 强制要求宽高比在 [0.4184, 2.39] 之间
         val clamped = rawAspect.coerceIn(0.42, 2.39)
@@ -2230,7 +2234,9 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
                     } else if (playerOverlay.visibility == View.VISIBLE) {
                         scheduleControlsHide()
                     }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode && !isFinishing) {
+                        // 正在关闭时不重建小窗参数：mpv 可能已销毁，buildPipParams 里
+                        // 的 getPropertyDouble 会闪退；反正小窗也要没了，没必要更新。
                         setPictureInPictureParams(buildPipParams())
                     }
                 }
