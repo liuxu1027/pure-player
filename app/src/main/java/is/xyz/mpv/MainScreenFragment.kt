@@ -94,7 +94,6 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
 
     private lateinit var documentTreeOpener: ActivityResultLauncher<Uri?>
     private lateinit var filePickerLauncher: ActivityResultLauncher<Intent>
-    private lateinit var playerLauncher: ActivityResultLauncher<Intent>
     private lateinit var permissionLauncher: ActivityResultLauncher<String>
     private lateinit var consentLauncher: ActivityResultLauncher<IntentSenderRequest>
 
@@ -173,10 +172,6 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
                     playFile(memoryUri)
                 }
             }
-        }
-        playerLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-            // we don't care about the result but remember that we've been here
-            Log.v(TAG, "returned from player ($it)")
         }
         permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) loadMedia() else refresh()
@@ -873,9 +868,9 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
             i.putExtra("video_path", filepath)
         }
         i.setClass(requireContext(), PurePlayerActivity::class.java)
-        // 播放器已在小窗里时，点开要回到前台退出小窗，而不只是把 intent 递过去
-        i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-        playerLauncher.launch(i)
+        // 用普通 startActivity：singleTask 复用已有播放器实例并走 onNewIntent；
+        // StartActivityForResult 会破坏 singleTask 的复用，每次新建一个实例
+        startActivity(i)
     }
 
     // ========================
@@ -948,7 +943,7 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
         val i = Intent(requireContext(), PurePlayerActivity::class.java)
         i.putStringArrayListExtra("video_uris", ArrayList(videos.map { it.uri }))
         i.putExtra("video_index", startIndex.coerceIn(videos.indices))
-        playerLauncher.launch(i)
+        startActivity(i)
     }
 
     /** 视频行右边的 ⋮ 菜单：分享、重命名、属性、删除、移入私密库 */
