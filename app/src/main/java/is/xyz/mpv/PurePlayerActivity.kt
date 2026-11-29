@@ -436,11 +436,11 @@ class PurePlayerActivity : AppCompatActivity(), MPVLib.EventObserver {
 
     override fun onStop() {
         settingsBridge.stopSync()
-        // 小窗点 X 后声音还在响：点 X 时 isInPictureInPictureMode 还没更新（仍以为在小窗里），
-        // 只靠 !inPip 判断会漏掉。点 X 时页面正在关闭（isFinishing 为真），按 Home 进小窗时为假，
-        // 所以正在关闭就不管小窗标志，直接停；按 Home 进小窗、后台播放开着，都不受影响。
-        val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
-        if (!backgroundPlayEnabled && (isFinishing || !inPip)) {
+        // 小窗点 X 后声音还在响：点 X 时页面只停不结束（isFinishing 为假），
+        // 小窗标志也还没更新（仍以为在小窗里），靠 isFinishing/!inPip 判断会漏掉。
+        // 进小窗只走 onPause 不走 onStop，所以这里只要后台播放关着就停，
+        // 小窗里继续播、后台播放开着，都不受影响。
+        if (!backgroundPlayEnabled) {
             MPVLib.setPropertyBoolean("pause", true)
         }
         super.onStop()
