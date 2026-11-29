@@ -873,6 +873,8 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
             i.putExtra("video_path", filepath)
         }
         i.setClass(requireContext(), PurePlayerActivity::class.java)
+        // 播放器已在小窗里时，点开要回到前台退出小窗，而不只是把 intent 递过去
+        i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         playerLauncher.launch(i)
     }
 
